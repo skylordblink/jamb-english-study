@@ -66,7 +66,7 @@ function startMock() {
     chosen.push(...got);
     if (got.length < b.count) missing.push(`${b.label}: ${got.length} of ${b.count}`);
   }
-  const note = missing.length ? `Short mock, ${chosen.length} of 60. Missing: ${missing.join("; ")}.` : "Full 60-question mock.";
+  const note = missing.length ? `Short mock, ${chosen.length} of 60. Missing: ${missing.join("; ")}.` : "Full 60-question mock. Novel questions come from online summaries, not the book.";
   start(chosen, { title: "Mock exam", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
 }
 
@@ -99,6 +99,7 @@ const scoreRows = topics => topics.map(t => `<div class="card line"><div><b>${TO
 function answerOf(q) { return q.answer ?? 0; }
 function tag(q) {
   if (q.origin === "past") return `JAMB ${esc(q.year)} · ${esc(q.source)}`;
+  if (q.origin === "original" && q.topic === "reading") return "From online summaries, not checked against the novel";
   return q.origin === "imported" ? "Imported, source not stated" : "Original practice question";
 }
 function clockText() {
