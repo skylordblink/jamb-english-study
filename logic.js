@@ -82,6 +82,27 @@
     return { questions, errors };
   }
 
-  const api = { reviewQueue, topicStats, parseImport, DAY };
+  // Questions answered today, and the run of days with at least ACTIVE_DAY answers.
+  // A run stays alive through today until midnight.
+  const ACTIVE_DAY = 10;
+  function habit(attempts, now) {
+    const count = new Map();
+    for (const a of attempts) if (a.correct !== null) { const k = new Date(a.at).toDateString(); count.set(k, (count.get(k) || 0) + 1); }
+    const d = new Date(now), has = () => (count.get(d.toDateString()) || 0) >= ACTIVE_DAY;
+    const today = count.get(d.toDateString()) || 0;
+    if (!has()) d.setDate(d.getDate() - 1);
+    let streak = 0;
+    while (has()) { streak++; d.setDate(d.getDate() - 1); }
+    // Monday to Sunday of the current week: true where the day counted.
+    const monday = new Date(now);
+    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const x = new Date(monday); x.setDate(x.getDate() + i);
+      return (count.get(x.toDateString()) || 0) >= ACTIVE_DAY;
+    });
+    return { today, streak, week };
+  }
+
+  const api = { reviewQueue, topicStats, parseImport, habit, DAY };
   if (typeof module !== "undefined") module.exports = api; else root.LOGIC = api;
 })(typeof window !== "undefined" ? window : globalThis);

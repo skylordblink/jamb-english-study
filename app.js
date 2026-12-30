@@ -1,9 +1,16 @@
 const { TOPICS, BLUEPRINT, QUESTIONS, LESSONS, DIAGNOSTIC } = window.CONTENT;
-const { reviewQueue, topicStats, parseImport } = window.LOGIC;
+const { reviewQueue, topicStats, parseImport, habit } = window.LOGIC;
 const view = document.getElementById("view");
 const FIRST_MISSES = ["concord", "spelling", "wordstress", "tenses"];
 const lessonId = l => l.id || l.topic;
 const SECONDS_PER_QUESTION = 40; // our setting: 60 questions in 40 minutes
+const DAILY_GOAL = 20;
+const EXAM_FROM = "2027-03-15T00:00:00"; // reported start of the 2027 UTME
+const icon = d => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  arrow: icon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+  check: icon('<path d="M5 13l4 4 10-10"/>')
+};
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -94,6 +101,15 @@ function lastDiagnostic() {
 }
 const scoreRows = topics => topics.map(t => `<div class="card line"><div><b>${TOPICS[t.topic].name}</b><span class="muted">${t.right} of ${t.total}</span></div>
   <a href="#lesson-${lessonId(LESSONS.find(l => l.topic === t.topic))}">Lesson</a><button data-practice="${t.topic}">Practise</button></div>`).join("");
+
+// Topics in study order: weakest first after a diagnostic. Mastered means 80% over at least 10 answers.
+function topicPath(diag) {
+  const first = diag ? diag.topics.map(t => t.topic) : FIRST_MISSES;
+  return [...new Set([...first, ...Object.keys(TOPICS)])].filter(id => bank().some(q => q.topic === id)).map(id => {
+    const st = topicStats(attempts, id);
+    return { id, pct: st.pct, done: st.answered >= 10 && st.pct >= 80 };
+  });
+}
 
 /* ---------- quiz ---------- */
 function answerOf(q) { return q.answer ?? 0; }
@@ -193,25 +209,42 @@ function resultView() {
 const pages = {
   home() {
     const answered = attempts.filter(a => a.correct !== null);
-    const pct = answered.length ? Math.round(100 * answered.filter(a => a.correct).length / answered.length) + "%" : "–";
     const due = reviewQueue(attempts, Date.now()).filter(byId).length;
     const diag = lastDiagnostic();
+    const { today, streak, week } = habit(attempts, Date.now());
+    const days = Math.ceil((new Date(EXAM_FROM) - Date.now()) / 86400000);
+    const testing = session && session.timed && !session.done;
+    const path = topicPath(diag);
+    const open = path.filter(p => !p.done);
+    const next = open[0] || path[0];
+    const listed = open.slice(1, 4);
+    const todayIndex = (new Date().getDay() + 6) % 7;
     view.innerHTML = `
-      <h1>Use of English</h1>
-      <div class="grid"><div class="card"><span class="muted">Answered</span><strong>${answered.length}</strong></div>
-        <div class="card"><span class="muted">Accuracy</span><strong>${pct}</strong></div>
-        <div class="card"><span class="muted">Target</span><strong>80–90</strong></div></div>
-      ${session && session.timed && !session.done ? `<a class="button primary" href="#quiz">Resume your test (${clockText()} left)</a>` : ""}
-      <button class="button ${due ? "primary" : ""}" data-act="review" ${due ? "" : "disabled"}>${due ? `Review ${due} missed question${due > 1 ? "s" : ""}` : "No reviews due"}</button>
-      ${diag ? `<h3>Start here</h3>
-        <p class="muted">Diagnostic on ${new Date(diag.run).toLocaleDateString("en-GB")}: ${diag.right}/${diag.total}. Your weakest topics:</p>
-        ${scoreRows(diag.topics.slice(0, 4))}
-        <button class="button" data-act="diagnostic">Retake the diagnostic</button>`
-      : `<h3>Start here</h3>
-        <p class="muted">Take the diagnostic first: 53 questions covering every topic except the novel.</p>
-        <button class="button primary" data-act="diagnostic">Take the diagnostic</button>
-        ${FIRST_MISSES.map(t => `<div class="card line"><div><b>${TOPICS[t].name}</b><span class="muted">Suggested first topic</span></div>
-          <a href="#lesson-${t}">Lesson</a><button data-practice="${t}">Practise</button></div>`).join("")}`}`;
+      <p class="muted flat">${days > 0 ? `${days} days to your exam` : "Exam period"}</p>
+      <h1>${today >= DAILY_GOAL ? "Goal reached today" : "Ready for today?"}</h1>
+      <div class="home">
+      <section>
+        <div class="card hero">
+          <span class="muted">${testing ? "Test in progress" : "Next up"}</span>
+          <h2>${testing ? esc(session.title) : TOPICS[next.id].name}</h2>
+          <span class="muted">${testing ? `${clockText()} left` : `${today} of ${DAILY_GOAL} questions today`}</span>
+          ${testing ? `<a class="button primary" href="#quiz">Resume</a>`
+            : `<button class="button primary" data-practice="${next.id}">${answered.length ? "Continue" : "Start"}</button>
+               <a class="quiet" href="#lesson-${lessonId(LESSONS.find(l => l.topic === next.id))}">Read the lesson first</a>`}
+        </div>
+        <ol class="week" aria-label="This week: ${week.filter(Boolean).length} study days">${"MTWTFSS".split("").map((d, i) =>
+          `<li class="${week[i] ? "on" : ""} ${i === todayIndex ? "today" : ""}"><span>${d}</span><b>${week[i] ? ICON.check : ""}</b></li>`).join("")}</ol>
+        <p class="muted center">${streak ? `${streak} day${streak === 1 ? "" : "s"} in a row` : "Answer 10 questions to mark today"}</p>
+        ${due ? `<button class="button" data-act="review">Review ${due} missed question${due > 1 ? "s" : ""}</button>` : ""}
+      </section>
+      <section>
+        <h3>${diag ? "Your weakest topics" : "Coming next"}</h3>
+        ${listed.map(p => `<button class="topic" data-practice="${p.id}"><span><b>${TOPICS[p.id].name}</b><small>${p.pct === null ? "Not started" : `${p.pct}% correct`}</small></span>
+          <i class="meter"><i style="width:${p.pct || 0}%"></i></i></button>`).join("")}
+        <a class="quiet" href="#practice">All topics</a>
+        <button class="topic" data-act="diagnostic"><span><b>${diag ? "Retake the diagnostic" : "Take the diagnostic"}</b><small>${diag ? `Last score ${diag.right}/${diag.total}` : "53 questions to find your weak topics"}</small></span>${ICON.arrow}</button>
+      </section>
+      </div>`;
   },
   learn() {
     view.innerHTML = `<h1>Lessons</h1>` + ["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + LESSONS.filter(l => TOPICS[l.topic].section === sec).map(l =>
@@ -336,7 +369,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) { if (session && !session.done && shownAt) { session.items[session.i].ms += Date.now() - shownAt; shownAt = 0; saveSession(); } }
   else if (session && !session.done) shownAt = Date.now();
 });
-window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+window.addEventListener("hashchange", () => {
+  render(); window.scrollTo(0, 0);
+  view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
+});
 
 (async function init() {
   try {

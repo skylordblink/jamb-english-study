@@ -1,5 +1,5 @@
 // Network first, so updates arrive when online; the saved copy is used when offline.
-const CACHE = "jamb-english-v5";
+const CACHE = "jamb-english-v7";
 const FILES = ["./", "index.html", "styles.css", "content.js", "lessons.js", "questions2.js", "novel.js", "audio.js", "logic.js", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys()
