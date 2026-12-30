@@ -78,9 +78,26 @@ button, .button { border-color:transparent; border-radius:24px; min-height:48px;
 @keyframes enter { from { opacity:0; transform:translateY(8px); } }
 @keyframes pop { 50% { transform:scale(1.04); } }
 @keyframes shake { 25% { transform:translateX(-6px); } 75% { transform:translateX(6px); } }
+.result { text-align:center; } .result h1 { margin-bottom:14px; }
+.dial circle { fill:none; stroke-width:10; } .dial .track { stroke:var(--line); }
+.dial .arc { stroke:var(--accent); stroke-linecap:round; transform:rotate(-90deg); transform-origin:75px 75px; animation:sweep 1s ease-out; }
+.dial text { fill:var(--muted); font-size:14px; } .dial .big-num { fill:var(--text); font-size:30px; font-weight:600; }
+a.topic { color:var(--text); text-decoration:none; } a.topic .icon { flex:none; color:var(--muted); }
+.miss { background:var(--panel); border-radius:14px; padding:0 16px; margin-bottom:8px; }
+.miss summary { cursor:pointer; padding:14px 0; font-weight:500; white-space:pre-wrap; }
+.miss > p { margin:0 0 10px; } .miss .was { color:var(--bad); } .miss .is { color:var(--good); font-weight:500; }
+.back { display:inline-block; color:var(--muted); text-decoration:none; font-size:14px; padding:0 12px 14px 0; }
+.lesson { line-height:1.7; }
+.lesson section { background:var(--panel); border-radius:18px; padding:4px 18px; margin-bottom:12px; }
+.lesson section h3 { margin:14px 0 4px; }
+.lesson ul, .lesson ol { padding-left:20px; } .lesson li { margin-bottom:8px; }
+.lesson b { color:var(--text); }
+.dock { position:sticky; bottom:76px; background:var(--bg); padding:4px 0; } .dock .button { margin:6px 0; }
+@keyframes sweep { from { stroke-dashoffset:390; } }
 @media (min-width:900px) {
   nav { top:0; right:auto; width:104px; flex-direction:column; justify-content:center; border-top:0; border-right:1px solid var(--line); }
   nav a { flex:none; padding:16px 2px; }
+  .dock { bottom:0; }
   body:not(.in-quiz) main { margin-left:max(104px, calc(50vw - 440px)); max-width:880px; padding-bottom:32px; }
   .home { display:grid; grid-template-columns:1fr 1fr; gap:36px; align-items:start; } .home h3 { margin-top:0; }
 }

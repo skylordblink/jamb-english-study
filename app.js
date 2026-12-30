@@ -190,18 +190,26 @@ function resultView() {
   const total = session.timed ? items.length : answered.length;
   const secs = answered.length ? Math.round(answered.reduce((n, x) => n + x.ms, 0) / answered.length / 1000) : 0;
   const misses = items.filter(x => (session.timed || x.chosen !== null) && x.chosen !== answerOf(byId(x.id)));
+  const pct = total ? Math.round(100 * right / total) : 0;
+  const ring = 2 * Math.PI * 62;
+  const topics = session.timed ? byTopic(items.map(x => ({ topic: byId(x.id).topic, correct: x.chosen === answerOf(byId(x.id)) }))) : [];
   view.innerHTML = `
-    <h1>${esc(session.title)} result</h1>
-    <div class="score"><strong>${right}/${total}</strong><span>${total ? Math.round(100 * right / total) : 0}% correct</span></div>
-    <p class="muted">${items.length - answered.length} unanswered · about ${secs}s per answered question</p>
+    <div class="result">
+      <p class="muted flat">${esc(session.title)} result</p>
+      <h1>${pct >= 80 ? "Excellent work" : pct >= 60 ? "Good progress" : total ? "Keep going" : "Nothing answered"}</h1>
+      <svg class="dial" width="150" height="150" viewBox="0 0 150 150" role="img" aria-label="${right} of ${total} correct, ${pct} percent">
+        <circle cx="75" cy="75" r="62" class="track"/>${pct ? `<circle cx="75" cy="75" r="62" class="arc" style="stroke-dasharray:${ring};stroke-dashoffset:${ring * (1 - pct / 100)}"/>` : ""}
+        <text x="75" y="76" text-anchor="middle" class="big-num">${right}/${total}</text><text x="75" y="100" text-anchor="middle">${pct}%</text></svg>
+      <p class="muted">${items.length - answered.length} unanswered · about ${secs}s per answered question</p>
+    </div>
     ${session.note ? `<p class="note">${esc(session.note)}</p>` : ""}
-    ${session.timed ? `<h3>By topic, weakest first</h3>${scoreRows(byTopic(items.map(x => ({ topic: byId(x.id).topic, correct: x.chosen === answerOf(byId(x.id)) }))))}` : ""}
-    <h3>${misses.length ? "Go over these" : "Nothing to correct"}</h3>
-    ${misses.map(x => { const q = byId(x.id); return `<div class="card">
-      ${q.passage ? `<details><summary>Read passage</summary><div class="passage">${esc(q.passage)}</div></details>` : ""}
-      <p class="question small">${esc(q.q)}</p>
-      <p class="muted">Your answer: ${x.chosen === null ? "none" : esc(q.options[x.chosen])}</p>
-      <p><b>Correct: ${esc(q.options[answerOf(q)])}</b></p><p>${esc(q.explanation)}</p>${AUDIO.buttons(AUDIO.wordsFor(q))}</div>`; }).join("")}
+    ${topics.length ? `<h3>By topic, weakest first</h3>${topics.map(t => `<button class="topic" data-practice="${t.topic}"><span><b>${TOPICS[t.topic].name}</b><small>${t.right} of ${t.total} · tap to practise</small></span>
+      <i class="meter"><i style="width:${Math.round(100 * t.right / t.total)}%"></i></i></button>`).join("")}` : ""}
+    <h3>${misses.length ? `Go over these (${misses.length})` : "Nothing to correct"}</h3>
+    ${misses.map((x, n) => { const q = byId(x.id); return `<details class="miss" ${n === 0 ? "open" : ""}><summary>${esc(q.q)}</summary>
+      ${q.passage ? `<details class="inner"><summary>Read passage</summary><div class="passage">${esc(q.passage)}</div></details>` : ""}
+      <p class="was">${x.chosen === null ? "Not answered" : `You chose: ${esc(q.options[x.chosen])}`}</p>
+      <p class="is">Correct: ${esc(q.options[answerOf(q)])}</p><p class="muted">${esc(q.explanation)}</p>${AUDIO.buttons(AUDIO.wordsFor(q))}</details>`; }).join("")}
     <a class="button primary" href="#home">Done</a>`;
 }
 
@@ -248,13 +256,17 @@ const pages = {
   },
   learn() {
     view.innerHTML = `<h1>Lessons</h1>` + ["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + LESSONS.filter(l => TOPICS[l.topic].section === sec).map(l =>
-      `<a class="card line" href="#lesson-${lessonId(l)}"><div><b>${l.title}</b><span class="muted">${TOPICS[l.topic].name}</span></div></a>`).join("")).join("");
+      `<a class="topic" href="#lesson-${lessonId(l)}"><span><b>${l.title}</b><small>${TOPICS[l.topic].name}</small></span>${ICON.arrow}</a>`).join("")).join("");
   },
   lesson(id) {
     const l = LESSONS.find(x => lessonId(x) === id);
     if (!l) return pages.learn();
     const has = bank().some(q => q.topic === l.topic);
-    view.innerHTML = `<a href="#learn">‹ Lessons</a><article><h1>${l.title}</h1>${l.html}${AUDIO.lessonBlock(lessonId(l))}</article>${has ? `<button class="button primary" data-practice="${l.topic}">Practise this</button>` : ""}`;
+    // Each sub-heading starts a new block.
+    const blocks = (l.html + AUDIO.lessonBlock(lessonId(l))).split(/(?=<h3)/).filter(b => b.trim());
+    view.innerHTML = `<a class="back" href="#learn">‹ Lessons</a><article class="lesson"><p class="muted flat">${TOPICS[l.topic].name}</p><h1>${l.title}</h1>
+      ${blocks.map(b => `<section>${b}</section>`).join("")}</article>
+      ${has ? `<div class="dock"><button class="button primary" data-practice="${l.topic}">Practise this</button></div>` : ""}`;
   },
   drill() { AUDIO.drillView(view); },
   practice() {
