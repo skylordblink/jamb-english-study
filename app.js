@@ -132,7 +132,7 @@ function quizView() {
     <p class="tag">${TOPICS[q.topic].name} · ${tag(q)}</p>
     <h2 class="question">${esc(q.q)}</h2>
     ${options}
-    ${revealed ? `<div class="explain ${item.chosen === answerOf(q) ? "good" : "bad"}"><strong>${item.chosen === answerOf(q) ? "Correct" : "Not correct"}</strong><p>${esc(q.explanation || "No explanation was supplied with this question.")}</p></div>` : ""}
+    ${revealed ? `<div class="explain ${item.chosen === answerOf(q) ? "good" : "bad"}"><strong>${item.chosen === answerOf(q) ? "Correct" : "Not correct"}</strong><p>${esc(q.explanation || "No explanation was supplied with this question.")}</p>${AUDIO.buttons(AUDIO.wordsFor(q))}</div>` : ""}
     <div class="row">
       <button data-go="${session.i - 1}" ${session.i === 0 ? "disabled" : ""}>Back</button>
       ${session.timed ? `<button data-act="flag">${item.flag ? "Unflag" : "Flag"}</button>` : ""}
@@ -185,7 +185,7 @@ function resultView() {
       ${q.passage ? `<details><summary>Read passage</summary><div class="passage">${esc(q.passage)}</div></details>` : ""}
       <p class="question small">${esc(q.q)}</p>
       <p class="muted">Your answer: ${x.chosen === null ? "none" : esc(q.options[x.chosen])}</p>
-      <p><b>Correct: ${esc(q.options[answerOf(q)])}</b></p><p>${esc(q.explanation)}</p></div>`; }).join("")}
+      <p><b>Correct: ${esc(q.options[answerOf(q)])}</b></p><p>${esc(q.explanation)}</p>${AUDIO.buttons(AUDIO.wordsFor(q))}</div>`; }).join("")}
     <a class="button primary" href="#home">Done</a>`;
 }
 
@@ -221,10 +221,12 @@ const pages = {
     const l = LESSONS.find(x => lessonId(x) === id);
     if (!l) return pages.learn();
     const has = bank().some(q => q.topic === l.topic);
-    view.innerHTML = `<a href="#learn">‹ Lessons</a><article><h1>${l.title}</h1>${l.html}</article>${has ? `<button class="button primary" data-practice="${l.topic}">Practise this</button>` : ""}`;
+    view.innerHTML = `<a href="#learn">‹ Lessons</a><article><h1>${l.title}</h1>${l.html}${AUDIO.lessonBlock(lessonId(l))}</article>${has ? `<button class="button primary" data-practice="${l.topic}">Practise this</button>` : ""}`;
   },
+  drill() { AUDIO.drillView(view); },
   practice() {
     view.innerHTML = `<h1>Practice</h1><p class="muted">Untimed, with the explanation after each answer.</p>
+      <a class="card line" href="#drill"><div><b>Sound drill</b><span class="muted">Listen and match vowel and consonant sounds</span></div></a>
       ${["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + Object.entries(TOPICS).filter(([, t]) => t.section === sec).map(([id, t]) => {
         const n = bank().filter(q => q.topic === id).length, s = topicStats(attempts, id);
         return `<button class="card line" data-practice="${id}" ${n ? "" : "disabled"}><div><b>${t.name}</b><span class="muted">${n ? `${n} questions` : "No questions yet: import them under More"}${s.pct === null ? "" : ` · ${s.pct}% · ${s.label}`}</span></div></button>`;
@@ -255,7 +257,7 @@ const pages = {
 function render() {
   clearInterval(ticker);
   const [page, arg] = location.hash.slice(1).split("-");
-  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + (page === "lesson" ? "learn" : page || "home")));
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + (page === "lesson" ? "learn" : page === "drill" ? "practice" : page || "home")));
   document.body.classList.toggle("in-quiz", page === "quiz");
   if (page === "quiz") quizView(); else (pages[page] || pages.home)(arg);
   if (session && session.timed && !session.done) ticker = setInterval(() => {
@@ -296,7 +298,9 @@ function guard(go) {
 view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
-  if (b.dataset.choose !== undefined) choose(Number(b.dataset.choose));
+  if (b.dataset.say) AUDIO.say(b.dataset.say);
+  else if (b.dataset.drill) AUDIO.drillClick(b, view);
+  else if (b.dataset.choose !== undefined) choose(Number(b.dataset.choose));
   else if (b.dataset.go !== undefined) { addTime(); session.i = Number(b.dataset.go); saveSession(); quizView(); window.scrollTo(0, 0); }
   else if (b.dataset.practice) guard(() => start(pick([b.dataset.practice], 20), { title: TOPICS[b.dataset.practice].name }));
   else if (actions[b.dataset.act]) actions[b.dataset.act]();
