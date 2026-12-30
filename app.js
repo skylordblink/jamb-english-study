@@ -1,0 +1,350 @@
+const { TOPICS, BLUEPRINT, QUESTIONS, LESSONS, DIAGNOSTIC } = window.CONTENT;
+const { reviewQueue, topicStats, parseImport } = window.LOGIC;
+const view = document.getElementById("view");
+const FIRST_MISSES = ["concord", "spelling", "wordstress", "tenses"];
+const lessonId = l => l.id || l.topic;
+const SECONDS_PER_QUESTION = 40; // our setting: 60 questions in 40 minutes
+let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const bank = () => QUESTIONS.concat(imported);
+const byId = id => bank().find(q => q.id === id);
+
+/* ---------- storage ---------- */
+function openDB() {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open("jamb-english", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("attempts", { autoIncrement: true });
+      r.result.createObjectStore("questions", { keyPath: "id" });
+      r.result.createObjectStore("meta");
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+function tx(store, mode, work) {
+  return new Promise((ok, fail) => {
+    const t = db.transaction(store, mode);
+    const req = work(t.objectStore(store));
+    t.oncomplete = () => ok(req && req.result);
+    t.onerror = t.onabort = () => fail(t.error);
+  });
+}
+const all = store => tx(store, "readonly", s => s.getAll());
+const saveSession = () => tx("meta", "readwrite", s => session && session.timed ? s.put(session, "session") : s.delete("session"));
+async function record(list) {
+  await tx("attempts", "readwrite", s => list.forEach(a => s.add(a)));
+  attempts.push(...list);
+}
+
+/* ---------- building sets ---------- */
+function makeItem(q) {
+  const order = q.origin === "original" ? shuffle([0, 1, 2, 3]) : [0, 1, 2, 3];
+  return { id: q.id, order, chosen: null, flag: false, ms: 0 };
+}
+// Passage questions stay together and in order; the rest are drawn at random.
+function pick(topics, count) {
+  const pool = bank().filter(q => topics.includes(q.topic));
+  if (!pool.some(q => q.passage)) return shuffle(pool).slice(0, count);
+  const groups = new Map();
+  for (const q of pool) { const k = q.passage || q.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); }
+  return shuffle([...groups.values()]).flat().slice(0, count);
+}
+function start(questions, { title, timed = false, seconds = 0, note = "", mode = "" }) {
+  if (!questions.length) return alert("There are no questions here yet. Import some under More.");
+  session = { title, timed, note, mode: mode || (timed ? "test" : "practice"), run: Date.now(), i: 0, items: questions.map(makeItem), deadline: timed ? Date.now() + seconds * 1000 : 0 };
+  saveSession();
+  location.hash = "#quiz";
+  render();
+}
+function startMock() {
+  const chosen = [], missing = [];
+  for (const b of BLUEPRINT) {
+    const got = pick(b.topics, b.count);
+    chosen.push(...got);
+    if (got.length < b.count) missing.push(`${b.label}: ${got.length} of ${b.count}`);
+  }
+  const note = missing.length ? `Short mock, ${chosen.length} of 60. Missing: ${missing.join("; ")}.` : "Full 60-question mock.";
+  start(chosen, { title: "Mock exam", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
+}
+
+function startDiagnostic() {
+  const chosen = DIAGNOSTIC.flatMap(([topic, n]) => pick([topic], n));
+  start(chosen, { title: "Diagnostic", mode: "diagnostic", timed: true, seconds: chosen.length * 60 });
+}
+// Score per topic for a list of attempts, weakest first.
+function byTopic(list) {
+  const sum = new Map();
+  for (const a of list) {
+    const t = sum.get(a.topic) || { topic: a.topic, right: 0, total: 0 };
+    t.total++;
+    if (a.correct) t.right++;
+    sum.set(a.topic, t);
+  }
+  return [...sum.values()].sort((x, y) => x.right / x.total - y.right / y.total);
+}
+function lastDiagnostic() {
+  const done = attempts.filter(a => a.mode === "diagnostic");
+  if (!done.length) return null;
+  const run = Math.max(...done.map(a => a.run));
+  const list = done.filter(a => a.run === run);
+  return { run, right: list.filter(a => a.correct).length, total: list.length, topics: byTopic(list) };
+}
+const scoreRows = topics => topics.map(t => `<div class="card line"><div><b>${TOPICS[t.topic].name}</b><span class="muted">${t.right} of ${t.total}</span></div>
+  <a href="#lesson-${lessonId(LESSONS.find(l => l.topic === t.topic))}">Lesson</a><button data-practice="${t.topic}">Practise</button></div>`).join("");
+
+/* ---------- quiz ---------- */
+function answerOf(q) { return q.answer ?? 0; }
+function tag(q) {
+  if (q.origin === "past") return `JAMB ${esc(q.year)} · ${esc(q.source)}`;
+  return q.origin === "imported" ? "Imported, source not stated" : "Original practice question";
+}
+function clockText() {
+  const left = Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+function addTime() {
+  const item = session && !session.done && session.items[session.i];
+  if (item && shownAt && !document.hidden) item.ms += Date.now() - shownAt;
+  shownAt = Date.now();
+}
+function quizView() {
+  if (!session) { location.hash = "#home"; return; }
+  if (session.done) return resultView();
+  const item = session.items[session.i], q = byId(item.id);
+  if (!q) { session.items.splice(session.i, 1); session.i = 0; if (!session.items.length) session = null; return quizView(); }
+  const revealed = !session.timed && item.chosen !== null;
+  const options = item.order.map((n, k) => {
+    let cls = item.chosen === n ? "picked" : "";
+    if (revealed) cls = n === answerOf(q) ? "right" : item.chosen === n ? "wrong" : "";
+    return `<button class="option ${cls}" data-choose="${n}" ${revealed ? "disabled" : ""}><b>${"ABCD"[k]}</b><span>${esc(q.options[n])}</span></button>`;
+  }).join("");
+  const palette = session.timed ? `<div class="palette">${session.items.map((x, n) =>
+    `<button data-go="${n}" class="${x.chosen !== null ? "done" : ""} ${x.flag ? "flag" : ""} ${n === session.i ? "here" : ""}" aria-label="Question ${n + 1}">${n + 1}</button>`).join("")}</div>` : "";
+  const last = session.i === session.items.length - 1;
+  view.innerHTML = `
+    <div class="quizbar"><a href="#home">‹ Exit</a><span>${esc(session.title)} · ${session.i + 1}/${session.items.length}</span>${session.timed ? `<strong id="clock">${clockText()}</strong>` : ""}</div>
+    ${session.note && session.i === 0 ? `<p class="note">${esc(session.note)}</p>` : ""}
+    ${q.passage ? `<div class="passage">${esc(q.passage)}</div>` : ""}
+    <p class="tag">${TOPICS[q.topic].name} · ${tag(q)}</p>
+    <h2 class="question">${esc(q.q)}</h2>
+    ${options}
+    ${revealed ? `<div class="explain ${item.chosen === answerOf(q) ? "good" : "bad"}"><strong>${item.chosen === answerOf(q) ? "Correct" : "Not correct"}</strong><p>${esc(q.explanation || "No explanation was supplied with this question.")}</p></div>` : ""}
+    <div class="row">
+      <button data-go="${session.i - 1}" ${session.i === 0 ? "disabled" : ""}>Back</button>
+      ${session.timed ? `<button data-act="flag">${item.flag ? "Unflag" : "Flag"}</button>` : ""}
+      ${last ? `<button class="primary" data-act="finish">${session.timed ? "Submit" : "Finish"}</button>` : `<button class="primary" data-go="${session.i + 1}">Next</button>`}
+    </div>
+    ${palette}
+    ${session.timed && !last ? `<button class="link" data-act="finish">Submit test now</button>` : ""}`;
+  shownAt = Date.now();
+}
+const toAttempt = item => {
+  const q = byId(item.id);
+  return { qid: q.id, topic: q.topic, correct: item.chosen === null ? null : item.chosen === answerOf(q), ms: item.ms, at: Date.now(), mode: session.mode, run: session.run };
+};
+async function choose(n) {
+  addTime();
+  const item = session.items[session.i];
+  item.chosen = n;
+  if (session.timed) await saveSession();
+  else await record([toAttempt(item)]);
+  quizView();
+}
+async function finish(expired) {
+  if (!session || session.done) return;
+  if (session.timed) {
+    const blank = session.items.filter(x => x.chosen === null).length;
+    if (!expired && !confirm(blank ? `${blank} unanswered. Submit anyway?` : "Submit your test?")) return;
+    addTime();
+    session.done = true;
+    const list = session.items.filter(x => byId(x.id)).map(toAttempt);
+    await tx("meta", "readwrite", s => s.delete("session"));
+    await record(list);
+  } else session.done = true;
+  render();
+}
+function resultView() {
+  const items = session.items.filter(x => byId(x.id));
+  const answered = items.filter(x => x.chosen !== null);
+  const right = answered.filter(x => x.chosen === answerOf(byId(x.id))).length;
+  const total = session.timed ? items.length : answered.length;
+  const secs = answered.length ? Math.round(answered.reduce((n, x) => n + x.ms, 0) / answered.length / 1000) : 0;
+  const misses = items.filter(x => (session.timed || x.chosen !== null) && x.chosen !== answerOf(byId(x.id)));
+  view.innerHTML = `
+    <h1>${esc(session.title)} result</h1>
+    <div class="score"><strong>${right}/${total}</strong><span>${total ? Math.round(100 * right / total) : 0}% correct</span></div>
+    <p class="muted">${items.length - answered.length} unanswered · about ${secs}s per answered question</p>
+    ${session.note ? `<p class="note">${esc(session.note)}</p>` : ""}
+    ${session.timed ? `<h3>By topic, weakest first</h3>${scoreRows(byTopic(items.map(x => ({ topic: byId(x.id).topic, correct: x.chosen === answerOf(byId(x.id)) }))))}` : ""}
+    <h3>${misses.length ? "Go over these" : "Nothing to correct"}</h3>
+    ${misses.map(x => { const q = byId(x.id); return `<div class="card">
+      ${q.passage ? `<details><summary>Read passage</summary><div class="passage">${esc(q.passage)}</div></details>` : ""}
+      <p class="question small">${esc(q.q)}</p>
+      <p class="muted">Your answer: ${x.chosen === null ? "none" : esc(q.options[x.chosen])}</p>
+      <p><b>Correct: ${esc(q.options[answerOf(q)])}</b></p><p>${esc(q.explanation)}</p></div>`; }).join("")}
+    <a class="button primary" href="#home">Done</a>`;
+}
+
+/* ---------- pages ---------- */
+const pages = {
+  home() {
+    const answered = attempts.filter(a => a.correct !== null);
+    const pct = answered.length ? Math.round(100 * answered.filter(a => a.correct).length / answered.length) + "%" : "–";
+    const due = reviewQueue(attempts, Date.now()).filter(byId).length;
+    const diag = lastDiagnostic();
+    view.innerHTML = `
+      <h1>Use of English</h1>
+      <div class="grid"><div class="card"><span class="muted">Answered</span><strong>${answered.length}</strong></div>
+        <div class="card"><span class="muted">Accuracy</span><strong>${pct}</strong></div>
+        <div class="card"><span class="muted">Target</span><strong>80–90</strong></div></div>
+      ${session && session.timed && !session.done ? `<a class="button primary" href="#quiz">Resume your test (${clockText()} left)</a>` : ""}
+      <button class="button ${due ? "primary" : ""}" data-act="review" ${due ? "" : "disabled"}>${due ? `Review ${due} missed question${due > 1 ? "s" : ""}` : "No reviews due"}</button>
+      ${diag ? `<h3>Start here</h3>
+        <p class="muted">Diagnostic on ${new Date(diag.run).toLocaleDateString("en-GB")}: ${diag.right}/${diag.total}. Your weakest topics:</p>
+        ${scoreRows(diag.topics.slice(0, 4))}
+        <button class="button" data-act="diagnostic">Retake the diagnostic</button>`
+      : `<h3>Start here</h3>
+        <p class="muted">Take the diagnostic first: 53 questions covering every topic except the novel.</p>
+        <button class="button primary" data-act="diagnostic">Take the diagnostic</button>
+        ${FIRST_MISSES.map(t => `<div class="card line"><div><b>${TOPICS[t].name}</b><span class="muted">Suggested first topic</span></div>
+          <a href="#lesson-${t}">Lesson</a><button data-practice="${t}">Practise</button></div>`).join("")}`}`;
+  },
+  learn() {
+    view.innerHTML = `<h1>Lessons</h1>` + ["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + LESSONS.filter(l => TOPICS[l.topic].section === sec).map(l =>
+      `<a class="card line" href="#lesson-${lessonId(l)}"><div><b>${l.title}</b><span class="muted">${TOPICS[l.topic].name}</span></div></a>`).join("")).join("");
+  },
+  lesson(id) {
+    const l = LESSONS.find(x => lessonId(x) === id);
+    if (!l) return pages.learn();
+    const has = bank().some(q => q.topic === l.topic);
+    view.innerHTML = `<a href="#learn">‹ Lessons</a><article><h1>${l.title}</h1>${l.html}</article>${has ? `<button class="button primary" data-practice="${l.topic}">Practise this</button>` : ""}`;
+  },
+  practice() {
+    view.innerHTML = `<h1>Practice</h1><p class="muted">Untimed, with the explanation after each answer.</p>
+      ${["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + Object.entries(TOPICS).filter(([, t]) => t.section === sec).map(([id, t]) => {
+        const n = bank().filter(q => q.topic === id).length, s = topicStats(attempts, id);
+        return `<button class="card line" data-practice="${id}" ${n ? "" : "disabled"}><div><b>${t.name}</b><span class="muted">${n ? `${n} questions` : "No questions yet: import them under More"}${s.pct === null ? "" : ` · ${s.pct}% · ${s.label}`}</span></div></button>`;
+      }).join("")).join("")}`;
+  },
+  test() {
+    view.innerHTML = `<h1>Timed tests</h1><p class="muted">No explanations until you submit. The clock keeps running if you close the app.</p>
+      <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">53 questions across the topics, 60 seconds each</span></div></button>
+      <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>
+      <button class="card line" data-act="sectionB"><div><b>Lexis and Structure</b><span class="muted">25 questions, exam mix</span></div></button>
+      <button class="card line" data-act="mock"><div><b>Mock exam</b><span class="muted">Official question distribution, ${SECONDS_PER_QUESTION} seconds per question</span></div></button>`;
+  },
+  more() {
+    view.innerHTML = `<h1>More</h1><p class="muted">A personal study app. Not affiliated with JAMB.</p>
+      <div class="card"><b>Import questions</b><p class="muted">CSV or JSON from files you have. CSV headings:</p>
+        <code>topic,question,a,b,c,d,answer,explanation,year,source,passage</code>
+        <p class="muted">A question is shown as a JAMB past question only when both year and source are filled in.</p>
+        <p class="muted">Topics: ${Object.keys(TOPICS).join(", ")}</p>
+        <input type="file" id="importQ" accept=".csv,.json"><p id="importMsg" role="status"></p>
+        <p class="muted">${imported.length} imported question${imported.length === 1 ? "" : "s"} stored.</p></div>
+      <div class="card"><b>Backup</b><p class="muted">Your progress lives only on this phone. Save a copy now and then.</p>
+        <div class="row"><button data-act="export">Save backup</button></div>
+        <p class="muted">Restore from a backup file:</p><input type="file" id="restore" accept=".json"><p id="restoreMsg" role="status"></p></div>
+      <div class="card"><b>Reset</b><p class="muted">Deletes your answer history. Imported questions stay.</p><button data-act="reset">Reset progress</button></div>`;
+  }
+};
+
+function render() {
+  clearInterval(ticker);
+  const [page, arg] = location.hash.slice(1).split("-");
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + (page === "lesson" ? "learn" : page || "home")));
+  document.body.classList.toggle("in-quiz", page === "quiz");
+  if (page === "quiz") quizView(); else (pages[page] || pages.home)(arg);
+  if (session && session.timed && !session.done) ticker = setInterval(() => {
+    if (Date.now() >= session.deadline) { clearInterval(ticker); location.hash = "#quiz"; finish(true); }
+    else { const c = document.getElementById("clock"); if (c) c.textContent = clockText(); }
+  }, 500);
+}
+
+/* ---------- events ---------- */
+const actions = {
+  finish: () => finish(false),
+  flag: () => { addTime(); const x = session.items[session.i]; x.flag = !x.flag; saveSession(); quizView(); },
+  review: () => start(shuffle(reviewQueue(attempts, Date.now()).map(byId).filter(Boolean)).slice(0, 20), { title: "Review" }),
+  speed: () => guard(() => start(shuffle(bank().filter(q => !q.passage)).slice(0, 10), { title: "Speed drill", timed: true, seconds: 200 })),
+  sectionB: () => guard(() => start(BLUEPRINT.slice(3, 7).flatMap(b => pick(b.topics, b.count)), { title: "Lexis and Structure", timed: true, seconds: 25 * SECONDS_PER_QUESTION })),
+  mock: () => guard(startMock),
+  diagnostic: () => guard(startDiagnostic),
+  export: () => {
+    const blob = new Blob([JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported })], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `jamb-english-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  },
+  reset: async () => {
+    if (!confirm("Delete all your answer history? This cannot be undone without a backup.")) return;
+    await tx("attempts", "readwrite", s => s.clear());
+    await tx("meta", "readwrite", s => s.clear());
+    attempts = []; session = null; location.hash = "#home"; render();
+  }
+};
+function guard(go) {
+  if (session && session.timed && !session.done && !confirm("This abandons the test in progress. Continue?")) return;
+  go();
+}
+
+view.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  if (b.dataset.choose !== undefined) choose(Number(b.dataset.choose));
+  else if (b.dataset.go !== undefined) { addTime(); session.i = Number(b.dataset.go); saveSession(); quizView(); window.scrollTo(0, 0); }
+  else if (b.dataset.practice) guard(() => start(pick([b.dataset.practice], 20), { title: TOPICS[b.dataset.practice].name }));
+  else if (actions[b.dataset.act]) actions[b.dataset.act]();
+});
+
+view.addEventListener("change", async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  if (e.target.id === "importQ") {
+    const { questions, errors } = parseImport(text, TOPICS);
+    await tx("questions", "readwrite", s => questions.forEach(q => s.put(q)));
+    imported = await all("questions");
+    render();
+    document.getElementById("importMsg").textContent = `${questions.length} imported. ${errors.length} skipped. ${errors.slice(0, 5).join("; ")}`;
+  } else if (e.target.id === "restore") {
+    try {
+      const data = JSON.parse(text);
+      const okAttempt = a => a && typeof a.qid === "string" && TOPICS[a.topic] && typeof a.at === "number" && [true, false, null].includes(a.correct);
+      const okQuestion = q => q && typeof q.id === "string" && TOPICS[q.topic] && typeof q.q === "string" && Array.isArray(q.options) && q.options.length === 4;
+      if (data.app !== "jamb-english" || !data.attempts.every(okAttempt) || !data.questions.every(okQuestion)) throw new Error("bad file");
+      if (!confirm(`Replace your history with ${data.attempts.length} saved answers?`)) return;
+      await tx("attempts", "readwrite", s => { s.clear(); data.attempts.forEach(a => s.add(a)); });
+      await tx("questions", "readwrite", s => data.questions.forEach(q => s.put(q)));
+      attempts = await all("attempts"); imported = await all("questions");
+      render();
+      document.getElementById("restoreMsg").textContent = "Backup restored.";
+    } catch { document.getElementById("restoreMsg").textContent = "That is not a valid backup file. Nothing was changed."; }
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { if (session && !session.done && shownAt) { session.items[session.i].ms += Date.now() - shownAt; shownAt = 0; saveSession(); } }
+  else if (session && !session.done) shownAt = Date.now();
+});
+window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+
+(async function init() {
+  try {
+    db = await openDB();
+    attempts = await all("attempts");
+    imported = await all("questions");
+    session = (await tx("meta", "readonly", s => s.get("session"))) || null;
+    if (session && Date.now() >= session.deadline) { location.hash = "#quiz"; await finish(true); }
+    render();
+  } catch (e) {
+    console.error(e);
+    view.textContent = "This browser would not open its local database, so progress cannot be saved. Try Chrome outside private mode.";
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+})();
