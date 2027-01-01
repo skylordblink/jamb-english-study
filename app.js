@@ -12,6 +12,12 @@ const ICON = {
   check: icon('<path d="M5 13l4 4 10-10"/>')
 };
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
+let subject = localStorage.getItem("subject") === "government" ? "government" : "english";
+const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"]] };
+const mine = id => (TOPICS[id].subject || "english") === subject;
+const myTopics = () => Object.keys(TOPICS).filter(mine);
+const switcher = () => `<div class="switch" role="group" aria-label="Subject">${[["english", "English"], ["government", "Government"]].map(([id, name]) =>
+  `<button data-subject="${id}" aria-pressed="${subject === id}">${name}</button>`).join("")}</div>`;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -104,8 +110,8 @@ const scoreRows = topics => topics.map(t => `<div class="card line"><div><b>${TO
 
 // Topics in study order: weakest first after a diagnostic. Mastered means 80% over at least 10 answers.
 function topicPath(diag) {
-  const first = diag ? diag.topics.map(t => t.topic) : FIRST_MISSES;
-  return [...new Set([...first, ...Object.keys(TOPICS)])].filter(id => bank().some(q => q.topic === id)).map(id => {
+  const first = diag ? diag.topics.map(t => t.topic) : subject === "english" ? FIRST_MISSES : [];
+  return [...new Set([...first, ...myTopics()])].filter(id => mine(id) && bank().some(q => q.topic === id)).map(id => {
     const st = topicStats(attempts, id);
     return { id, pct: st.pct, done: st.answered >= 10 && st.pct >= 80 };
   });
@@ -217,8 +223,8 @@ function resultView() {
 const pages = {
   home() {
     const answered = attempts.filter(a => a.correct !== null);
-    const due = reviewQueue(attempts, Date.now()).filter(byId).length;
-    const diag = lastDiagnostic();
+    const due = reviewQueue(attempts, Date.now()).map(byId).filter(q => q && mine(q.topic)).length;
+    const diag = subject === "english" ? lastDiagnostic() : null;
     const { today, streak, week } = habit(attempts, Date.now());
     const days = Math.ceil((new Date(EXAM_FROM) - Date.now()) / 86400000);
     const testing = session && session.timed && !session.done;
@@ -228,6 +234,7 @@ const pages = {
     const listed = open.slice(1, 4);
     const todayIndex = (new Date().getDay() + 6) % 7;
     view.innerHTML = `
+      ${switcher()}
       <p class="muted flat">${days > 0 ? `${days} days to your exam` : "Exam period"}</p>
       <h1>${today >= DAILY_GOAL ? "Goal reached today" : "Ready for today?"}</h1>
       <div class="home">
@@ -250,12 +257,12 @@ const pages = {
         ${listed.map(p => `<button class="topic" data-practice="${p.id}"><span><b>${TOPICS[p.id].name}</b><small>${p.pct === null ? "Not started" : `${p.pct}% correct`}</small></span>
           <i class="meter"><i style="width:${p.pct || 0}%"></i></i></button>`).join("")}
         <a class="quiet" href="#practice">All topics</a>
-        <button class="topic" data-act="diagnostic"><span><b>${diag ? "Retake the diagnostic" : "Take the diagnostic"}</b><small>${diag ? `Last score ${diag.right}/${diag.total}` : "53 questions to find your weak topics"}</small></span>${ICON.arrow}</button>
+        ${subject !== "english" ? "" : `<button class="topic" data-act="diagnostic"><span><b>${diag ? "Retake the diagnostic" : "Take the diagnostic"}</b><small>${diag ? `Last score ${diag.right}/${diag.total}` : "53 questions to find your weak topics"}</small></span>${ICON.arrow}</button>`}
       </section>
       </div>`;
   },
   learn() {
-    view.innerHTML = `<h1>Lessons</h1>` + ["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + LESSONS.filter(l => TOPICS[l.topic].section === sec).map(l =>
+    view.innerHTML = switcher() + `<h1>Lessons</h1>` + SECTIONS[subject].map(([sec, label]) => `<h3>${label}</h3>` + LESSONS.filter(l => TOPICS[l.topic].section === sec).map(l =>
       `<a class="topic" href="#lesson-${lessonId(l)}"><span><b>${l.title}</b><small>${TOPICS[l.topic].name}</small></span>${ICON.arrow}</a>`).join("")).join("");
   },
   lesson(id) {
@@ -270,15 +277,18 @@ const pages = {
   },
   drill() { AUDIO.drillView(view); },
   practice() {
-    view.innerHTML = `<h1>Practice</h1><p class="muted">Untimed, with the explanation after each answer.</p>
-      <a class="card line" href="#drill"><div><b>Sound drill</b><span class="muted">Listen and match vowel and consonant sounds</span></div></a>
-      ${["A", "B", "C"].map(sec => `<h3>Section ${sec}</h3>` + Object.entries(TOPICS).filter(([, t]) => t.section === sec).map(([id, t]) => {
+    view.innerHTML = `${switcher()}<h1>Practice</h1><p class="muted">Untimed, with the explanation after each answer.</p>
+      ${subject !== "english" ? "" : `<a class="card line" href="#drill"><div><b>Sound drill</b><span class="muted">Listen and match vowel and consonant sounds</span></div></a>`}
+      ${SECTIONS[subject].map(([sec, label]) => `<h3>${label}</h3>` + Object.entries(TOPICS).filter(([, t]) => t.section === sec).map(([id, t]) => {
         const n = bank().filter(q => q.topic === id).length, s = topicStats(attempts, id);
         return `<button class="card line" data-practice="${id}" ${n ? "" : "disabled"}><div><b>${t.name}</b><span class="muted">${n ? `${n} questions` : "No questions yet: import them under More"}${s.pct === null ? "" : ` · ${s.pct}% · ${s.label}`}</span></div></button>`;
       }).join("")).join("")}`;
   },
   test() {
-    view.innerHTML = `<h1>Timed tests</h1><p class="muted">No explanations until you submit. The clock keeps running if you close the app.</p>
+    if (subject === "government") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit.</p>
+      <button class="card line" data-act="partOne"><div><b>Part I test</b><span class="muted">30 questions, two from each topic</span></div></button>
+      <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>`);
+    view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. The clock keeps running if you close the app.</p>
       <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">53 questions across the topics, 60 seconds each</span></div></button>
       <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>
       <button class="card line" data-act="sectionB"><div><b>Lexis and Structure</b><span class="muted">25 questions, exam mix</span></div></button>
@@ -315,10 +325,11 @@ function render() {
 const actions = {
   finish: () => finish(false),
   flag: () => { addTime(); const x = session.items[session.i]; x.flag = !x.flag; saveSession(); quizView(); },
-  review: () => start(shuffle(reviewQueue(attempts, Date.now()).map(byId).filter(Boolean)).slice(0, 20), { title: "Review" }),
-  speed: () => guard(() => start(shuffle(bank().filter(q => !q.passage)).slice(0, 10), { title: "Speed drill", timed: true, seconds: 200 })),
+  review: () => start(shuffle(reviewQueue(attempts, Date.now()).map(byId).filter(q => q && mine(q.topic))).slice(0, 20), { title: "Review" }),
+  speed: () => guard(() => start(shuffle(bank().filter(q => !q.passage && mine(q.topic))).slice(0, 10), { title: "Speed drill", timed: true, seconds: 200 })),
   sectionB: () => guard(() => start(BLUEPRINT.slice(3, 7).flatMap(b => pick(b.topics, b.count)), { title: "Lexis and Structure", timed: true, seconds: 25 * SECONDS_PER_QUESTION })),
   mock: () => guard(startMock),
+  partOne: () => guard(() => start(myTopics().flatMap(t => pick([t], 2)), { title: "Government Part I test", timed: true, seconds: myTopics().length * 2 * SECONDS_PER_QUESTION })),
   diagnostic: () => guard(startDiagnostic),
   export: () => {
     const blob = new Blob([JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported })], { type: "application/json" });
@@ -343,7 +354,8 @@ function guard(go) {
 view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
-  if (b.dataset.say) AUDIO.say(b.dataset.say);
+  if (b.dataset.subject) { subject = b.dataset.subject; localStorage.setItem("subject", subject); render(); }
+  else if (b.dataset.say) AUDIO.say(b.dataset.say);
   else if (b.dataset.drill) AUDIO.drillClick(b, view);
   else if (b.dataset.choose !== undefined) choose(Number(b.dataset.choose));
   else if (b.dataset.go !== undefined) { addTime(); session.i = Number(b.dataset.go); saveSession(); quizView(); window.scrollTo(0, 0); }
