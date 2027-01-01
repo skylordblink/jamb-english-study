@@ -16,7 +16,7 @@ const ICON = {
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
 const SUBJECTS = [["english", "English"], ["government", "Government"], ["literature", "Literature"], ["crs", "CRS"]];
 let subject = SUBJECTS.some(([id]) => id === localStorage.getItem("subject")) ? localStorage.getItem("subject") : "english";
-const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"], ["G3", "Part III: Foreign policy"], ["G4", "Part IV: International organisations"]], literature: [["L1", "Genres and literary terms"], ["L2", "Literary appreciation"], ["L3", "Set works: the older texts"]], crs: [["R1", "Section A: Creation to the divided kingdom"], ["R2", "Section B: Divided kingdom, exile and the prophets"]] };
+const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"], ["G3", "Part III: Foreign policy"], ["G4", "Part IV: International organisations"]], literature: [["L1", "Genres and literary terms"], ["L2", "Literary appreciation"], ["L3", "Set works: the older texts"]], crs: [["R1", "Section A: Creation to the divided kingdom"], ["R2", "Section B: Divided kingdom, exile and the prophets"], ["R3", "Section C: The Gospels and Acts"], ["R4", "Section D: The Epistles"]] };
 const mine = id => (TOPICS[id].subject || "english") === subject;
 const myTopics = () => Object.keys(TOPICS).filter(mine);
 const switcher = () => `<div class="switch" role="group" aria-label="Subject">${SUBJECTS.map(([id, name]) =>
@@ -99,7 +99,7 @@ function startGovMock() {
   start(shuffle(chosen), { title: "Government mock", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
 }
 
-const diagnosticSet = () => subject === "english" ? DIAGNOSTIC : myTopics().map(t => [t, bank().some(q => q.topic === t && q.passage) ? 4 : 2]);
+const diagnosticSet = () => subject === "english" ? DIAGNOSTIC : myTopics().map(t => [t, bank().some(q => q.topic === t && q.passage) ? 4 : myTopics().length > 40 ? 1 : 2]);
 const diagnosticSize = () => diagnosticSet().reduce((n, [, c]) => n + c, 0);
 function startDiagnostic() {
   const chosen = diagnosticSet().flatMap(([topic, n]) => pick([topic], n));
@@ -303,7 +303,7 @@ const pages = {
       }).join("")).join("")}`;
   },
   test() {
-    if (subject === "literature" || subject === "crs") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. ${subject === "crs" ? "Sections C and D are not covered yet." : "Of the set works, only the three older ones are covered."}</p>
+    if (subject === "literature" || subject === "crs") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. ${subject === "crs" ? "" : "Of the set works, only the three older ones are covered."}</p>
       <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">${diagnosticSize()} questions, from every topic, 60 seconds each</span></div></button>
       <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>`);
     if (subject === "government") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit.</p>
