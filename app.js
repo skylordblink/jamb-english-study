@@ -13,7 +13,7 @@ const ICON = {
 };
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
 let subject = localStorage.getItem("subject") === "government" ? "government" : "english";
-const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"]] };
+const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"], ["G3", "Part III: Foreign policy"], ["G4", "Part IV: International organisations"]] };
 const mine = id => (TOPICS[id].subject || "english") === subject;
 const myTopics = () => Object.keys(TOPICS).filter(mine);
 const switcher = () => `<div class="switch" role="group" aria-label="Subject">${[["english", "English"], ["government", "Government"]].map(([id, name]) =>
