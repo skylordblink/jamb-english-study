@@ -14,11 +14,12 @@ const ICON = {
   check: icon('<path d="M5 13l4 4 10-10"/>')
 };
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
-let subject = localStorage.getItem("subject") === "government" ? "government" : "english";
-const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"], ["G3", "Part III: Foreign policy"], ["G4", "Part IV: International organisations"]] };
+const SUBJECTS = [["english", "English"], ["government", "Government"], ["literature", "Literature"]];
+let subject = SUBJECTS.some(([id]) => id === localStorage.getItem("subject")) ? localStorage.getItem("subject") : "english";
+const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"], ["G3", "Part III: Foreign policy"], ["G4", "Part IV: International organisations"]], literature: [["L1", "Genres and literary terms"], ["L2", "Literary appreciation"]] };
 const mine = id => (TOPICS[id].subject || "english") === subject;
 const myTopics = () => Object.keys(TOPICS).filter(mine);
-const switcher = () => `<div class="switch" role="group" aria-label="Subject">${[["english", "English"], ["government", "Government"]].map(([id, name]) =>
+const switcher = () => `<div class="switch" role="group" aria-label="Subject">${SUBJECTS.map(([id, name]) =>
   `<button data-subject="${id}" aria-pressed="${subject === id}">${name}</button>`).join("")}</div>`;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -98,7 +99,7 @@ function startGovMock() {
   start(shuffle(chosen), { title: "Government mock", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
 }
 
-const diagnosticSet = () => subject === "english" ? DIAGNOSTIC : myTopics().map(t => [t, 2]);
+const diagnosticSet = () => subject === "english" ? DIAGNOSTIC : myTopics().map(t => [t, bank().some(q => q.topic === t && q.passage) ? 4 : 2]);
 const diagnosticSize = () => diagnosticSet().reduce((n, [, c]) => n + c, 0);
 function startDiagnostic() {
   const chosen = diagnosticSet().flatMap(([topic, n]) => pick([topic], n));
@@ -302,6 +303,9 @@ const pages = {
       }).join("")).join("")}`;
   },
   test() {
+    if (subject === "literature") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. The set books are not covered yet.</p>
+      <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">${diagnosticSize()} questions, from every topic, 60 seconds each</span></div></button>
+      <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>`);
     if (subject === "government") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit.</p>
       <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">${diagnosticSize()} questions, two from every topic, 60 seconds each</span></div></button>
       <button class="card line" data-act="govMock"><div><b>Mock exam</b><span class="muted">40 questions across all four parts, ${SECONDS_PER_QUESTION} seconds each</span></div></button>
