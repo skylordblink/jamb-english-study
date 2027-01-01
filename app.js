@@ -13,7 +13,7 @@ const ICON = {
 };
 let db, attempts = [], imported = [], session = null, ticker = null, shownAt = 0;
 let subject = localStorage.getItem("subject") === "government" ? "government" : "english";
-const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"]] };
+const SECTIONS = { english: [["A", "Section A"], ["B", "Section B"], ["C", "Section C"]], government: [["G1", "Part I: Elements of government"], ["G2", "Part II: Political development in Nigeria"]] };
 const mine = id => (TOPICS[id].subject || "english") === subject;
 const myTopics = () => Object.keys(TOPICS).filter(mine);
 const switcher = () => `<div class="switch" role="group" aria-label="Subject">${[["english", "English"], ["government", "Government"]].map(([id, name]) =>
@@ -286,7 +286,7 @@ const pages = {
   },
   test() {
     if (subject === "government") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit.</p>
-      <button class="card line" data-act="partOne"><div><b>Part I test</b><span class="muted">30 questions, two from each topic</span></div></button>
+      ${SECTIONS.government.map(([sec, label]) => `<button class="card line" data-part="${sec}"><div><b>${label.split(":")[0]} test</b><span class="muted">Two questions from each of its ${myTopics().filter(t => TOPICS[t].section === sec).length} topics</span></div></button>`).join("")}
       <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>`);
     view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. The clock keeps running if you close the app.</p>
       <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">53 questions across the topics, 60 seconds each</span></div></button>
@@ -329,7 +329,6 @@ const actions = {
   speed: () => guard(() => start(shuffle(bank().filter(q => !q.passage && mine(q.topic))).slice(0, 10), { title: "Speed drill", timed: true, seconds: 200 })),
   sectionB: () => guard(() => start(BLUEPRINT.slice(3, 7).flatMap(b => pick(b.topics, b.count)), { title: "Lexis and Structure", timed: true, seconds: 25 * SECONDS_PER_QUESTION })),
   mock: () => guard(startMock),
-  partOne: () => guard(() => start(myTopics().flatMap(t => pick([t], 2)), { title: "Government Part I test", timed: true, seconds: myTopics().length * 2 * SECONDS_PER_QUESTION })),
   diagnostic: () => guard(startDiagnostic),
   export: () => {
     const blob = new Blob([JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported })], { type: "application/json" });
@@ -355,6 +354,11 @@ view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
   if (b.dataset.subject) { subject = b.dataset.subject; localStorage.setItem("subject", subject); render(); }
+  else if (b.dataset.part) guard(() => {
+    const topics = myTopics().filter(t => TOPICS[t].section === b.dataset.part);
+    const title = SECTIONS.government.find(x => x[0] === b.dataset.part)[1].split(":")[0];
+    start(topics.flatMap(t => pick([t], 2)), { title: `Government ${title} test`, timed: true, seconds: topics.length * 2 * SECONDS_PER_QUESTION });
+  });
   else if (b.dataset.say) AUDIO.say(b.dataset.say);
   else if (b.dataset.drill) AUDIO.drillClick(b, view);
   else if (b.dataset.choose !== undefined) choose(Number(b.dataset.choose));
