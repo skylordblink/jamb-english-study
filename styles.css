@@ -105,3 +105,4 @@ a.topic { color:var(--text); text-decoration:none; } a.topic .icon { flex:none; 
 .switch { display:flex; gap:4px; background:var(--panel); border-radius:24px; padding:4px; margin-bottom:18px; }
 .switch button { flex:1; min-height:38px; padding:6px; background:none; color:var(--muted); }
 .switch button[aria-pressed="true"] { background:var(--line); color:var(--text); font-weight:600; }
+@media (max-width:420px) { .switch button { font-size:13px; padding:6px 2px; } }
