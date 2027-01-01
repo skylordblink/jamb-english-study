@@ -355,10 +355,13 @@ const actions = {
   govMock: () => guard(startGovMock),
   diagnostic: () => guard(startDiagnostic),
   export: () => {
-    const blob = new Blob([JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported })], { type: "application/json" });
+    const text = JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported });
+    const name = `jamb-english-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    if (window.AndroidApp) return window.AndroidApp.saveBackup(name, text); // the Android app cannot download a file itself
+    const blob = new Blob([text], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `jamb-english-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },

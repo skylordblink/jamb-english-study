@@ -1,6 +1,8 @@
 // Listening practice using the phone's built-in speech. No audio files.
 (function () {
-  const can = typeof speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance !== "undefined";
+  // Inside the Android app there is no browser speech, so the app speaks for the page.
+  const native = window.AndroidApp;
+  const can = !!native || (typeof speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance !== "undefined");
 
   // British first, then Nigerian, then any English; voices stored on the phone before online ones.
   function voice() {
@@ -9,6 +11,7 @@
   }
   function say(text) {
     if (!can) return;
+    if (native) return native.speak(text.toLowerCase());
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.toLowerCase()); // capitals would be spelt out
     const v = voice();

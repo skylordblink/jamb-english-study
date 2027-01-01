@@ -1,0 +1,40 @@
+name: Build Android app
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["android/**", ".github/workflows/apk.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Use the app icon
+        run: |
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+          cp icon-512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+      - name: Build the signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          KEYSTORE_FILE="$RUNNER_TEMP/release.p12" gradle -p android assembleRelease
+          cp android/app/build/outputs/apk/release/app-release.apk jamb-study.apk
+      - name: Publish the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "app-$GITHUB_RUN_NUMBER" jamb-study.apk --title "JAMB Study app $GITHUB_RUN_NUMBER" \
+            --notes "Android app. Download jamb-study.apk on your phone and open it to install." --latest
