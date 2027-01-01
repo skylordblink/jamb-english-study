@@ -6,6 +6,8 @@ const lessonId = l => l.id || l.topic;
 const SECONDS_PER_QUESTION = 40; // our setting: 60 questions in 40 minutes
 const DAILY_GOAL = 20;
 const EXAM_FROM = "2027-03-15T00:00:00"; // reported start of the 2027 UTME
+// The syllabus gives no question split for Government; this one follows the number of topics in each part.
+const GOV_MOCK = [["G1", 16], ["G2", 13], ["G3", 5], ["G4", 6]];
 const icon = d => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ICON = {
   arrow: icon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
@@ -83,8 +85,23 @@ function startMock() {
   start(chosen, { title: "Mock exam", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
 }
 
+// Spread each part's questions over as many of its topics as possible.
+function startGovMock() {
+  const chosen = GOV_MOCK.flatMap(([sec, count]) => {
+    const topics = shuffle(myTopics().filter(t => TOPICS[t].section === sec));
+    const each = topics.map(t => pick([t], count));
+    const got = [];
+    for (let i = 0; got.length < count && i < count; i++) for (const list of each) if (list[i] && got.length < count) got.push(list[i]);
+    return got;
+  });
+  const note = "Practice mock from this app's own questions. The split between the four parts is our choice, not JAMB's.";
+  start(shuffle(chosen), { title: "Government mock", timed: true, seconds: chosen.length * SECONDS_PER_QUESTION, note });
+}
+
+const diagnosticSet = () => subject === "english" ? DIAGNOSTIC : myTopics().map(t => [t, 2]);
+const diagnosticSize = () => diagnosticSet().reduce((n, [, c]) => n + c, 0);
 function startDiagnostic() {
-  const chosen = DIAGNOSTIC.flatMap(([topic, n]) => pick([topic], n));
+  const chosen = diagnosticSet().flatMap(([topic, n]) => pick([topic], n));
   start(chosen, { title: "Diagnostic", mode: "diagnostic", timed: true, seconds: chosen.length * 60 });
 }
 // Score per topic for a list of attempts, weakest first.
@@ -99,7 +116,7 @@ function byTopic(list) {
   return [...sum.values()].sort((x, y) => x.right / x.total - y.right / y.total);
 }
 function lastDiagnostic() {
-  const done = attempts.filter(a => a.mode === "diagnostic");
+  const done = attempts.filter(a => a.mode === "diagnostic" && mine(a.topic));
   if (!done.length) return null;
   const run = Math.max(...done.map(a => a.run));
   const list = done.filter(a => a.run === run);
@@ -224,7 +241,7 @@ const pages = {
   home() {
     const answered = attempts.filter(a => a.correct !== null);
     const due = reviewQueue(attempts, Date.now()).map(byId).filter(q => q && mine(q.topic)).length;
-    const diag = subject === "english" ? lastDiagnostic() : null;
+    const diag = lastDiagnostic();
     const { today, streak, week } = habit(attempts, Date.now());
     const days = Math.ceil((new Date(EXAM_FROM) - Date.now()) / 86400000);
     const testing = session && session.timed && !session.done;
@@ -257,7 +274,7 @@ const pages = {
         ${listed.map(p => `<button class="topic" data-practice="${p.id}"><span><b>${TOPICS[p.id].name}</b><small>${p.pct === null ? "Not started" : `${p.pct}% correct`}</small></span>
           <i class="meter"><i style="width:${p.pct || 0}%"></i></i></button>`).join("")}
         <a class="quiet" href="#practice">All topics</a>
-        ${subject !== "english" ? "" : `<button class="topic" data-act="diagnostic"><span><b>${diag ? "Retake the diagnostic" : "Take the diagnostic"}</b><small>${diag ? `Last score ${diag.right}/${diag.total}` : "53 questions to find your weak topics"}</small></span>${ICON.arrow}</button>`}
+        <button class="topic" data-act="diagnostic"><span><b>${diag ? "Retake the diagnostic" : "Take the diagnostic"}</b><small>${diag ? `Last score ${diag.right}/${diag.total}` : `${diagnosticSize()} questions to find your weak topics`}</small></span>${ICON.arrow}</button>
       </section>
       </div>`;
   },
@@ -286,6 +303,8 @@ const pages = {
   },
   test() {
     if (subject === "government") return void (view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit.</p>
+      <button class="card line" data-act="diagnostic"><div><b>Diagnostic</b><span class="muted">${diagnosticSize()} questions, two from every topic, 60 seconds each</span></div></button>
+      <button class="card line" data-act="govMock"><div><b>Mock exam</b><span class="muted">40 questions across all four parts, ${SECONDS_PER_QUESTION} seconds each</span></div></button>
       ${SECTIONS.government.map(([sec, label]) => `<button class="card line" data-part="${sec}"><div><b>${label.split(":")[0]} test</b><span class="muted">Two questions from each of its ${myTopics().filter(t => TOPICS[t].section === sec).length} topics</span></div></button>`).join("")}
       <button class="card line" data-act="speed"><div><b>Speed drill</b><span class="muted">10 mixed questions, 20 seconds each</span></div></button>`);
     view.innerHTML = `${switcher()}<h1>Timed tests</h1><p class="muted">No explanations until you submit. The clock keeps running if you close the app.</p>
@@ -329,6 +348,7 @@ const actions = {
   speed: () => guard(() => start(shuffle(bank().filter(q => !q.passage && mine(q.topic))).slice(0, 10), { title: "Speed drill", timed: true, seconds: 200 })),
   sectionB: () => guard(() => start(BLUEPRINT.slice(3, 7).flatMap(b => pick(b.topics, b.count)), { title: "Lexis and Structure", timed: true, seconds: 25 * SECONDS_PER_QUESTION })),
   mock: () => guard(startMock),
+  govMock: () => guard(startGovMock),
   diagnostic: () => guard(startDiagnostic),
   export: () => {
     const blob = new Blob([JSON.stringify({ app: "jamb-english", version: 1, attempts, questions: imported })], { type: "application/json" });
